@@ -104,17 +104,75 @@ emulate -L zsh; setopt extendedglob rcquotes warncreateglobal
     typeset -gA zcolor=()
     () {
       local entry= key= value=
+      local -a codes=() levels=( 0 95 135 175 215 255 )
+      local -a reds=(
+        0 205 0 205 0 205 0 229
+        127 255 0 255 92 255 0 255
+      )
+      local -a greens=(
+        0 0 205 205 0 0 205 229
+        127 0 255 255 92 0 255 255
+      )
+      local -a blues=(
+        0 0 0 0 238 205 205 229
+        127 0 0 0 255 255 255 255
+      )
+      local -i i= n= ansi= base= candidate= distance= best= best_distance=
+      local -i r= g= b= dr= dg= db= ri= gi= bi=
 
       for entry in ${ls_colors[@]:/ln=target/ln=$ls_defaults[ln]}; do
         key=${${(M)entry#*=}%=}
         value=${entry#$key=}
 
-        # Replace complex color codes with simple ones.
-        # Order here matters. Otherwise, ...;<0-7> can eat the first char of 38;.. or 48;...
-        value=${value//(#b)'38;5;'(<8-15>)/$(( 82 + ${match[@][1]} ))}
-        value=${value//(#b)'38;5;'(<0-7>)/$(( 30 + ${match[@][1]} ))}
-        value=${value//(#b)'48;5;'(<8-15>)/$(( 92 + ${match[@][1]} ))}
-        value=${value//(#b)'48;5;'(<0-7>)/$(( 40 + ${match[@][1]} ))}
+        # Map xterm-256 foreground/background colors to the 16 ANSI colors
+        # understood by zsh's completion and BSD ls integration.
+        codes=( ${(s:;:)value} )
+        i=1
+        while (( i + 2 <= $#codes )); do
+          if [[ $codes[i] == (38|48) && $codes[i+1] == 5 && $codes[i+2] == <0-255> ]]; then
+            n=$codes[i+2]
+            if (( n < 16 )); then
+              ansi=n
+            else
+              if (( n >= 232 )); then
+                r=$(( 8 + 10 * (n - 232) ))
+                g=$r
+                b=$r
+              else
+                n=$(( n - 16 ))
+                ri=$(( n / 36 ))
+                gi=$(( (n % 36) / 6 ))
+                bi=$(( n % 6 ))
+                r=$levels[ri+1]
+                g=$levels[gi+1]
+                b=$levels[bi+1]
+              fi
+
+              best_distance=1000000
+              for (( candidate = 0; candidate < 16; candidate++ )); do
+                dr=$(( r - reds[candidate+1] ))
+                dg=$(( g - greens[candidate+1] ))
+                db=$(( b - blues[candidate+1] ))
+                distance=$(( dr * dr + dg * dg + db * db ))
+                if (( distance < best_distance )); then
+                  best=$candidate
+                  best_distance=$distance
+                fi
+              done
+              ansi=$best
+            fi
+
+            base=$(( codes[i] == 38 ? 30 : 40 ))
+            if (( ansi >= 8 )); then
+              base=$(( base + 60 ))
+              ansi=$(( ansi - 8 ))
+            fi
+            codes[i]=$(( base + ansi ))
+            codes[i+1,i+2]=()
+          fi
+          (( i++ ))
+        done
+        value=${(j:;:)codes}
 
         zcolor[$key]=$value
       done
@@ -418,4 +476,4 @@ emulate -L zsh; setopt extendedglob rcquotes warncreateglobal
     done
     git config --global diff.colorMoved dimmed-zebra
   }
-}
+} "$@"
